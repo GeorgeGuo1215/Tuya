@@ -38,6 +38,10 @@
 #define TAL_BLE_SERVICE_VERSION (2) // Default Service is version 2: Follow the latest service.
 #endif
 
+#define TAL_BLE_CH32_UART_SERVICE_UUID     (0xFFF0)
+#define TAL_BLE_CH32_UART_NOTIFY_CHAR_UUID (0xFFF1)
+#define TAL_BLE_CH32_UART_WRITE_CHAR_UUID  (0xFFF2)
+
 /**< Use TKL Definitions */
 static TKL_BLE_GATTS_PARAMS_T tkl_ble_gatt_service = {0};
 static TKL_BLE_SERVICE_PARAMS_T *ptkl_ble_service = NULL;
@@ -68,6 +72,26 @@ static __attribute__((unused)) uint16_t tal_ble_uuid16_convert(TKL_BLE_UUID_T *p
 
     return 0xFFFF;
 }
+
+#if (TY_HS_BLE_ROLE_CENTRAL)
+static int tal_ble_is_common_service_uuid(uint16_t uuid16)
+{
+    return (uuid16 == TAL_BLE_CMD_SERVICE_UUID_V1 || uuid16 == TAL_BLE_CMD_SERVICE_UUID_V2 ||
+            uuid16 == TAL_BLE_CH32_UART_SERVICE_UUID);
+}
+
+static int tal_ble_is_common_write_char_uuid(uint16_t uuid16)
+{
+    return (uuid16 == TAL_BLE_CMD_WRITE_CHAR_UUID_V1 || uuid16 == TAL_BLE_CMD_WRITE_CHAR_UUID_V2 ||
+            uuid16 == TAL_BLE_CH32_UART_WRITE_CHAR_UUID);
+}
+
+static int tal_ble_is_common_notify_char_uuid(uint16_t uuid16)
+{
+    return (uuid16 == TAL_BLE_CMD_NOTIFY_CHAR_UUID_V1 || uuid16 == TAL_BLE_CMD_NOTIFY_CHAR_UUID_V2 ||
+            uuid16 == TAL_BLE_CH32_UART_NOTIFY_CHAR_UUID);
+}
+#endif
 
 static void tkl_ble_kernel_gap_event_callback(TKL_BLE_GAP_PARAMS_EVT_T *p_event)
 {
@@ -234,8 +258,7 @@ static void tkl_ble_kernel_gatt_event_callback(TKL_BLE_GATT_PARAMS_EVT_T *p_even
             /**< Find the All Characteristic. */
             uint8_t i = 0;
             for (i = 0; i < p_svc_disc->svc_num; i++) {
-                if (tal_ble_uuid16_convert(&p_svc_disc->services[i].uuid) == TAL_BLE_CMD_SERVICE_UUID_V1 ||
-                    tal_ble_uuid16_convert(&p_svc_disc->services[i].uuid) == TAL_BLE_CMD_SERVICE_UUID_V2) {
+                if (tal_ble_is_common_service_uuid(tal_ble_uuid16_convert(&p_svc_disc->services[i].uuid))) {
                     svc_result = tkl_ble_gattc_all_char_discovery(
                         p_event->conn_handle, p_svc_disc->services[i].start_handle, p_svc_disc->services[i].end_handle);
                     if (svc_result == 0) {
@@ -261,18 +284,14 @@ static void tkl_ble_kernel_gatt_event_callback(TKL_BLE_GATT_PARAMS_EVT_T *p_even
         if (p_event->result == OPRT_OK) {
             uint8_t i = 0;
             for (i = 0; i < p_char_disc->char_num; i++) {
-                if (tal_ble_uuid16_convert(&p_char_disc->characteristics[i].uuid) == TAL_BLE_CMD_WRITE_CHAR_UUID_V1 ||
-                    tal_ble_uuid16_convert(&p_char_disc->characteristics[i].uuid) == TAL_BLE_CMD_WRITE_CHAR_UUID_V2) {
+                uint16_t char_uuid = tal_ble_uuid16_convert(&p_char_disc->characteristics[i].uuid);
+                if (tal_ble_is_common_write_char_uuid(char_uuid)) {
 
                     tal_ble_peer.char_handle[TAL_COMMON_WRITE_CHAR_INDEX] = p_char_disc->characteristics[i].handle;
-                } else if (tal_ble_uuid16_convert(&p_char_disc->characteristics[i].uuid) ==
-                               TAL_BLE_CMD_NOTIFY_CHAR_UUID_V1 ||
-                           tal_ble_uuid16_convert(&p_char_disc->characteristics[i].uuid) ==
-                               TAL_BLE_CMD_NOTIFY_CHAR_UUID_V2) {
+                } else if (tal_ble_is_common_notify_char_uuid(char_uuid)) {
 
                     tal_ble_peer.char_handle[TAL_COMMON_NOTIFY_CHAR_INDEX] = p_char_disc->characteristics[i].handle;
-                } else if (tal_ble_uuid16_convert(&p_char_disc->characteristics[i].uuid) ==
-                           TAL_BLE_CMD_READ_CHAR_UUID_V2) {
+                } else if (char_uuid == TAL_BLE_CMD_READ_CHAR_UUID_V2) {
 
                     tal_ble_peer.char_handle[TAL_COMMON_READ_CHAR_INDEX] = p_char_disc->characteristics[i].handle;
                 }
@@ -817,11 +836,16 @@ tal_ble_connect_and_discovery(const TAL_BLE_PEER_INFO_T peer, TAL_BLE_CONN_PARAM
         tal_conn_params.conn_interval_min = 0x12;
         tal_conn_params.conn_latency = 0;
         tal_conn_params.conn_sup_timeout = 0x100;
+        tal_conn_params.connection_timeout = 5000;
     } else {
         tal_conn_params.conn_interval_max = p_conn_params->max_conn_interval;
         tal_conn_params.conn_interval_min = p_conn_params->min_conn_interval;
         tal_conn_params.conn_latency = p_conn_params->latency;
         tal_conn_params.conn_sup_timeout = p_conn_params->conn_sup_timeout;
+        tal_conn_params.connection_timeout = p_conn_params->connection_timeout;
+        if (tal_conn_params.connection_timeout < 100) {
+            tal_conn_params.connection_timeout = 5000;
+        }
     }
 
     tal_scan_params.interval = 0x0010;
@@ -834,14 +858,12 @@ tal_ble_connect_and_discovery(const TAL_BLE_PEER_INFO_T peer, TAL_BLE_CONN_PARAM
     }
     memcpy(tal_conn_addr.addr, peer.peer_addr.addr, 6);
 
+    /**Assign Peer Info Into TAL Peer Info*/
     memset(&tal_ble_peer, 0, sizeof(TAL_BLE_PEER_INFO_T));
-
+    memcpy(&tal_ble_peer, &peer, sizeof(TAL_BLE_PEER_INFO_T));
     tal_ble_peer.char_handle[TAL_COMMON_WRITE_CHAR_INDEX] = TKL_BLE_GATT_INVALID_HANDLE;
     tal_ble_peer.char_handle[TAL_COMMON_NOTIFY_CHAR_INDEX] = TKL_BLE_GATT_INVALID_HANDLE;
     tal_ble_peer.char_handle[TAL_COMMON_READ_CHAR_INDEX] = TKL_BLE_GATT_INVALID_HANDLE;
-
-    /**Assign Peer Info Into TAL Peer Info*/
-    memcpy(&tal_ble_peer, &peer, sizeof(TAL_BLE_PEER_INFO_T));
 
     /**< After do connecting one device, we will discovery all service and char.
      */

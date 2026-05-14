@@ -1,0 +1,4 @@
+config ENABLE_BLE_CENTRAL
+    bool "ENABLE_BLE_CENTRAL: enable BLE central role"
+    default y
+    depends on ENABLE_BLUETOOTH

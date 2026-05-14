@@ -201,7 +201,28 @@ static int tuya_ble_host_gap_event(struct ble_gap_event *event, void *arg)
         break;
 
     case BLE_GAP_EVENT_NOTIFY_RX:
-        BLE_HS_LOG(INFO, "receive notify ok");
+        gatt_event.type = TKL_BLE_GATT_EVT_NOTIFY_INDICATE_RX;
+        gatt_event.result = 0;
+        gatt_event.conn_handle = event->notify_rx.conn_handle;
+        gatt_event.gatt_event.data_report.char_handle = event->notify_rx.attr_handle;
+        gatt_event.gatt_event.data_report.report.length = os_mbuf_len(event->notify_rx.om);
+        if (gatt_event.gatt_event.data_report.report.length > 0) {
+            uint8_t notify_data[gatt_event.gatt_event.data_report.report.length];
+            if (os_mbuf_copydata(event->notify_rx.om, 0, gatt_event.gatt_event.data_report.report.length,
+                                 notify_data) != 0) {
+                gatt_event.conn_handle = TKL_BLE_GATT_INVALID_HANDLE;
+                BLE_HS_LOG(INFO, "copy notify data failed");
+                break;
+            }
+            gatt_event.gatt_event.data_report.report.p_data = notify_data;
+            BLE_HS_LOG(INFO, "receive notify ok, handle = 0x%04x, len = %d", event->notify_rx.attr_handle,
+                       gatt_event.gatt_event.data_report.report.length);
+            if (tkl_bluetooth_gatt_callback) {
+                tkl_bluetooth_gatt_callback(&gatt_event);
+            }
+            return OPRT_OK;
+        }
+        BLE_HS_LOG(INFO, "receive empty notify");
         break;
     case BLE_GAP_EVENT_SUBSCRIBE:
         gatt_event.type = TKL_BLE_GATT_EVT_SUBSCRIBE;
@@ -369,6 +390,11 @@ static int tuya_ble_chr_disc_callback(uint16_t conn_handle, const struct ble_gat
 
     switch (error->status) {
     case 0: {
+        if (char_index >= TKL_BLE_GATT_CHAR_MAX_NUM) {
+            BLE_HS_LOG_INFO("Discovery Characteristics overflow");
+            return 0;
+        }
+
         if (chr->uuid.u.type == BLE_UUID_TYPE_16) {
             p_char->characteristics[char_index].uuid.uuid_type = TKL_BLE_UUID_TYPE_16;
             p_char->characteristics[char_index].uuid.uuid.uuid16 = chr->uuid.u16.value;
@@ -381,6 +407,7 @@ static int tuya_ble_chr_disc_callback(uint16_t conn_handle, const struct ble_gat
         }
 
         p_char->characteristics[char_index].handle = chr->val_handle;
+        p_char->char_num++;
 
         BLE_HS_LOG_DEBUG("Discovery Characteristics, Value Handle = 0x%04x, UUID Value = 0x%04x", chr->val_handle,
                          chr->uuid.u16.value);
@@ -389,7 +416,8 @@ static int tuya_ble_chr_disc_callback(uint16_t conn_handle, const struct ble_gat
 
     case BLE_HS_EDONE:
         /* All services discovered; start discovering characteristics. */
-        memcpy(&gatt_event.gatt_event.char_disc, p_char, sizeof(TKL_BLE_GATT_SVC_DISC_TYPE_T));
+        memcpy(&gatt_event.gatt_event.char_disc, p_char, sizeof(TKL_BLE_GATT_CHAR_DISC_TYPE_T));
+        memset(p_char, 0, sizeof(TKL_BLE_GATT_CHAR_DISC_TYPE_T));
         gatt_event.result = OPRT_OK;
         BLE_HS_LOG_INFO("Finish Discovery Characteristics");
         break;
@@ -426,7 +454,11 @@ static int tuya_ble_desc_disc_callback(uint16_t conn_handle, const struct ble_ga
          * descriptors in the next characteristic.
          */
         gatt_event.gatt_event.desc_disc.cccd_handle = tuya_ble_client.desc_disc.cccd_handle;
-        gatt_event.result = OPRT_OK;
+        if (tuya_ble_client.desc_disc.cccd_handle == TKL_BLE_GATT_INVALID_HANDLE) {
+            gatt_event.result = OPRT_OS_ADAPTER_BLE_DESC_DISC_FAILED;
+        } else {
+            gatt_event.result = OPRT_OK;
+        }
         BLE_HS_LOG_INFO("Finish Discovery Characteristics Descriptor (0x2902)");
         break;
 
@@ -859,13 +891,11 @@ OPERATE_RET tkl_ble_gap_connect(TKL_BLE_GAP_ADDR_T const *p_peer_addr, TKL_BLE_G
         BLE_HS_LOG_INFO("bt_stack close,bt operation invalid.\n");
         return OPRT_OK;
     }
-    int rc, i;
+    int rc;
     ble_addr_t conn_addr;
     struct ble_gap_conn_params conn_param;
 
-    for (i = 0; i < 6; i++) {
-        conn_addr.val[i] = p_peer_addr->addr[5 - i];
-    }
+    memcpy(conn_addr.val, p_peer_addr->addr, sizeof(conn_addr.val));
 
     if (p_peer_addr->type == TKL_BLE_GAP_ADDR_TYPE_RANDOM) {
         conn_addr.type = BLE_ADDR_RANDOM;
@@ -1318,6 +1348,7 @@ OPERATE_RET tkl_ble_gattc_char_desc_discovery(uint16_t conn_handle, uint16_t sta
 
     int rc = OPRT_COM_ERROR;
 
+    tuya_ble_client.desc_disc.cccd_handle = TKL_BLE_GATT_INVALID_HANDLE;
     BLE_HS_LOG_DEBUG("Discovery All Descriptors, Start Handle = 0x%04x, End Handle = 0x%04x", start_handle, end_handle);
     rc = ble_gattc_disc_all_dscs(conn_handle, start_handle, end_handle, tuya_ble_desc_disc_callback, NULL);
     if (rc != 0) {

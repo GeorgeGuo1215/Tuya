@@ -50,6 +50,13 @@ target_include_directories(${MODULE_NAME}
         ${LIB_PUBLIC_INC}
     )
 
+if (CONFIG_ENABLE_BLE_CENTRAL STREQUAL "y")
+    target_compile_definitions(${MODULE_NAME}
+        PRIVATE
+            TY_HS_BLE_ROLE_CENTRAL=1
+    )
+endif()
+
 
 ########################################
 # Layer Configure
