@@ -42,6 +42,12 @@
   <a href="./README_zh.md"><img alt="简体中文版自述文件" src="https://img.shields.io/badge/简体中文-d9d9d9"></a>
 </p>
 
+## Project: T5 BLE Central LCD Telemetry
+
+This fork adds a Tuya T5AI BLE Central demo for receiving telemetry from a CH32V208 BLE peripheral named `CityU_49C3` and displaying parsed CSV sensor data on the T5-BOARD-35565 LCD.
+
+Project README: [`apps/pet_ble_central_lcd/README.md`](apps/pet_ble_central_lcd/README.md)
+
 
 ## Overview
 
